@@ -1,16 +1,16 @@
-﻿using System;
-using System.Threading;
-using System.Threading.Tasks;
-using FastPekar.Core.DataAccess;
+﻿using FastPekar.Core.DataAccess;
 using FastPekar.Core.Services;
 using FastPekar.Infrastructure.DataAccess;
 using FastPekar.TelegramBot;
+using FastPekar.TelegramBot.Scenarios;
+using System;
+using System.Threading;
+using System.Threading.Tasks;
 using Telegram.Bot;
 using Telegram.Bot.Polling;
 using Telegram.Bot.Types;
 using Telegram.Bot.Types.Enums;
-using System.Net;
-using System.Net.Http;
+using FastPekar.TelegramBot.Scenarios;
 
 namespace FastPekar
 {
@@ -25,23 +25,33 @@ namespace FastPekar
                 cts.Cancel();
             };
 
-            IUserRepository userRepo = new InMemoryUserRepository();
-            IToDoRepository todoRepo = new InMemoryToDoRepository();
+            var dataRoot = Path.Combine(AppContext.BaseDirectory, "data");
+            IUserRepository userRepo = new FileUserRepository(Path.Combine(dataRoot, "users"));
+            IToDoRepository todoRepo = new FileToDoRepository(Path.Combine(dataRoot, "todos"));
 
             IUserService userService = new UserService(userRepo);
             IToDoService todoService = new ToDoService(todoRepo, maxTaskCount: 10, maxTaskLength: 100);
             IToDoReportService reportService = new ToDoReportService(todoRepo);
 
-            var handler = new UpdateHandler(userService, todoService, reportService);
-            var proxy = new WebProxy("socks5://127.0.0.1:1080");
-            var httpHandler = new HttpClientHandler
+            var scenarios = new IScenario[]
             {
-                Proxy = proxy,
-                UseProxy = true
+                new AddTaskScenario(userService, todoService)
             };
-            var httpClient = new HttpClient(httpHandler);
+            var contextRepo = new InMemoryScenarioContextRepository();
 
-            var botClient = new TelegramBotClient("9269883932:AAEryJVpSU2CD4G-xrwskjie91sFFsj-vmE", httpClient);
+            var handler = new UpdateHandler(userService, todoService, reportService, scenarios, contextRepo);
+
+            // Вставьте сюда токен от @BotFather
+            const string botToken = "YOUR_BOT_TOKEN_HERE";
+
+            if (botToken == "YOUR_BOT_TOKEN_HERE")
+            {
+                Console.WriteLine("Укажите токен бота (переменная botToken в Program.cs).");
+                return;
+            }
+
+            var botClient = new TelegramBotClient(botToken);
+
             var receiverOptions = new ReceiverOptions
             {
                 AllowedUpdates = [UpdateType.Message],
@@ -64,9 +74,11 @@ namespace FastPekar
                 new BotCommand { Command = "find",         Description = "Поиск по префиксу" },
                 new BotCommand { Command = "exit",         Description = "Выход" },
             }, cancellationToken: cts.Token);
+
             var me = await botClient.GetMe(cts.Token);
             Console.WriteLine($"{me.FirstName} запущен!");
             Console.WriteLine("Нажмите клавишу A для выхода");
+
             while (!cts.IsCancellationRequested)
             {
                 if (Console.KeyAvailable)

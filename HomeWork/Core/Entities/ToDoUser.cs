@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Text.Json.Serialization;
 
 namespace FastPekar.Core.Entities
 {
@@ -16,6 +17,16 @@ namespace FastPekar.Core.Entities
             TelegramUserId = telegramUserId;
             TelegramUserName = telegramUserName;
             RegisteredAt = DateTime.UtcNow;
+        }
+
+
+        [JsonConstructor]
+        public ToDoUser(Guid userId, long telegramUserId, string telegramUserName, DateTime registeredAt)
+        {
+            UserId = userId;
+            TelegramUserId = telegramUserId;
+            TelegramUserName = telegramUserName;
+            RegisteredAt = registeredAt;
         }
     }
 }

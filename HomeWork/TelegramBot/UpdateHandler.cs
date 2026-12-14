@@ -1,5 +1,6 @@
 ﻿using FastPekar.Core.Entities;
 using FastPekar.Core.Services;
+using FastPekar.TelegramBot.Scenarios;
 using System;
 using System.Linq;
 using System.Threading;
@@ -16,6 +17,16 @@ namespace FastPekar.TelegramBot
         private readonly IUserService _userService;
         private readonly IToDoService _toDoService;
         private readonly IToDoReportService _reportService;
+        private readonly IEnumerable<IScenario> _scenarios;
+        private readonly IScenarioContextRepository _contextRepository;
+
+        private static ReplyKeyboardMarkup MainKeyboard => new(new[]
+        {
+            new[] { new KeyboardButton("/addtask") },
+            new[] { new KeyboardButton("/showalltasks"), new KeyboardButton("/showtasks") },
+            new[] { new KeyboardButton("/report") }
+        })
+        { ResizeKeyboard = true };
 
         private static ReplyKeyboardMarkup StartKeyboard => new(new[]
         {
@@ -23,19 +34,18 @@ namespace FastPekar.TelegramBot
         })
         { ResizeKeyboard = true };
 
-        private static ReplyKeyboardMarkup MainKeyboard => new(new[]
-        {
-            new[] { new KeyboardButton("/showtasks"), new KeyboardButton("/showalltasks") },
-            new[] { new KeyboardButton("/report") }
-        })
-        { ResizeKeyboard = true };
-
-        public UpdateHandler(IUserService userService, IToDoService toDoService,
-                     IToDoReportService reportService)
+        public UpdateHandler(IUserService userService,
+                     IToDoService toDoService,
+                     IToDoReportService reportService,
+                     IEnumerable<IScenario> scenarios,
+                     IScenarioContextRepository contextRepository
+            )
         {
             _userService = userService;
             _toDoService = toDoService;
             _reportService = reportService;
+            _scenarios = scenarios;
+            _contextRepository = contextRepository;
         }
 
         public async Task HandleUpdateAsync(ITelegramBotClient botClient, Update update, CancellationToken ct)
@@ -76,6 +86,21 @@ namespace FastPekar.TelegramBot
                 return;
             }
 
+            if (command == "/cancel")
+            {
+                await _contextRepository.ResetContext(telegramUserId, ct);
+                await botClient.SendMessage(chat.Id, "Сценарий отменён.",
+                    replyMarkup: MainKeyboard, cancellationToken: ct);
+                return;
+            }
+
+            var scenarioContext = await _contextRepository.GetContext(telegramUserId, ct);
+            if (scenarioContext != null)
+            {
+                await ProcessScenario(scenarioContext, update, botClient, ct);
+                return;
+            }
+
             switch (command)
             {
                 case "/start":
@@ -88,8 +113,11 @@ namespace FastPekar.TelegramBot
                     await HandleInfo(botClient, chat, user, ct);
                     break;
                 case "/addtask":
-                    await HandleAddTask(botClient, chat, user!, argument, ct);
-                    break;
+                    {
+                        var context = new ScenarioContext(ScenarioType.AddTask) { UserId = telegramUserId };
+                        await ProcessScenario(context, update, botClient, ct);
+                        break;
+                    }
                 case "/showtasks":
                     await HandleShowTasks(botClient, chat, user!, ct);
                     break;
@@ -159,6 +187,7 @@ namespace FastPekar.TelegramBot
                 "  /completetask <Id> - отметить задачу выполненной",
                 "  /removetask <Id>   - удалить задачу по Id",
                 "  /report       - статистика по задачам",
+                "  /cancel       - отменить текущий сценарий",
                 "  /find <префикс> - найти задачи по началу имени",
                 "  /exit         - выйти"
             };
@@ -178,23 +207,6 @@ namespace FastPekar.TelegramBot
                 "Версия:     1.0.0\n" +
                 "Дата создания: 26.09.2026",
                 replyMarkup: keyboard, cancellationToken: ct);
-        }
-
-        private async Task HandleAddTask(ITelegramBotClient botClient, Chat chat,
-                                         ToDoUser user, string argument, CancellationToken ct)
-        {
-            if (string.IsNullOrWhiteSpace(argument))
-            {
-                await botClient.SendMessage(chat.Id,
-                    "Укажите имя задачи. Пример: /addtask Новая задача",
-                    replyMarkup: MainKeyboard, cancellationToken: ct);
-                return;
-            }
-
-            var item = await _toDoService.AddAsync(user, argument, ct);
-            await botClient.SendMessage(chat.Id,
-                $"Задача добавлена: \"{item.Name}\" (Id: {item.Id})",
-                replyMarkup: MainKeyboard, cancellationToken: ct);
         }
 
         private async Task HandleShowTasks(ITelegramBotClient botClient, Chat chat, ToDoUser user, CancellationToken ct)
@@ -316,6 +328,26 @@ namespace FastPekar.TelegramBot
             Console.WriteLine($"StackTrace:     {exception.StackTrace}");
             Console.WriteLine($"InnerException: {exception.InnerException?.Message ?? "нет"}");
             return Task.CompletedTask;
+        }
+
+        private IScenario GetScenario(ScenarioType scenario)
+        {
+            var found = _scenarios.FirstOrDefault(s => s.CanHandle(scenario));
+            if (found == null)
+                throw new InvalidOperationException($"Сценарий {scenario} не найден.");
+            return found;
+        }
+
+        private async Task ProcessScenario(ScenarioContext context, Update update,
+                                    ITelegramBotClient botClient, CancellationToken ct)
+        {
+            var scenario = GetScenario(context.CurrentScenario);
+            var result = await scenario.HandleMessageAsync(botClient, context, update, ct);
+
+            if (result == ScenarioResult.Completed)
+                await _contextRepository.ResetContext(context.UserId, ct);
+            else
+                await _contextRepository.SetContext(context.UserId, context, ct);
         }
     }
 }

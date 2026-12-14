@@ -32,7 +32,7 @@ namespace FastPekar.Core.Services
             return _toDoRepository.GetActiveByUserIdAsync(userId, ct);
         }
 
-        public async Task<ToDoItem> AddAsync(ToDoUser user, string name, CancellationToken ct)
+        public async Task<ToDoItem> AddAsync(ToDoUser user, string name, DateTime deadline, CancellationToken ct)
         {
             int activeCount = await _toDoRepository.CountActiveAsync(user.UserId, ct);
             if (activeCount >= _maxTaskCount)
@@ -50,7 +50,7 @@ namespace FastPekar.Core.Services
             if (exists)
                 throw new DuplicateTaskException(trimmed);
 
-            var item = new ToDoItem(user, trimmed);
+            var item = new ToDoItem(user, trimmed, deadline);   // ← 3 аргумента
             await _toDoRepository.AddAsync(item, ct);
             return item;
         }
